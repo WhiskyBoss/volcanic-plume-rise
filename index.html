@@ -1,0 +1,262 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>火山羽流上升模型 Volcanic Plume Rise</title>
+<style>
+:root{--bg:#17100d;--panel:#241813;--panel2:#2e1e16;--text:#f5e9df;--muted:#c9a98f;--accent:#ff7a33;--accent2:#ffc46b;--line:#4a3222;--good:#8fd18a}
+*{box-sizing:border-box}body{margin:0;font-family:system-ui,-apple-system,"Noto Sans TC","PingFang TC",sans-serif;background:radial-gradient(1000px 500px at 80% -10%,#4a2410,var(--bg));color:var(--text);line-height:1.55}
+.wrap{max-width:1120px;margin:0 auto;padding:20px 16px 40px}
+h1{font-size:clamp(1.5rem,4.5vw,2.4rem);margin:.2em 0}.sub{color:var(--muted);max-width:75ch}
+.badge{display:inline-block;border:1px solid var(--accent);color:var(--accent2);border-radius:999px;padding:2px 10px;font-size:.8rem}
+.grid{display:grid;grid-template-columns:340px 1fr;gap:16px;margin-top:16px}@media(max-width:820px){.grid{grid-template-columns:1fr}}
+.card{background:linear-gradient(180deg,var(--panel2),var(--panel));border:1px solid var(--line);border-radius:14px;padding:16px}
+label{display:block;margin:12px 0 2px;font-size:.92rem}label output{float:right;color:var(--accent2);font-variant-numeric:tabular-nums}
+input[type=range]{width:100%;accent-color:var(--accent)}
+button{background:#3a2415;color:var(--text);border:1px solid var(--accent);border-radius:999px;padding:7px 13px;margin:3px;cursor:pointer;font-size:.9rem}
+button:hover,button.on{background:var(--accent);color:#1d1007;font-weight:700}
+canvas{width:100%;height:auto;display:block;background:#120b08;border-radius:10px}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin-top:16px}
+.kpi{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:12px}.kpi b{display:block;font-size:1.35rem;color:var(--accent2)}.kpi span{color:var(--muted);font-size:.85rem}
+table{width:100%;border-collapse:collapse;font-size:.92rem}th,td{padding:7px 8px;border-bottom:1px solid var(--line);text-align:right}th:first-child,td:first-child{text-align:left}
+.eq{font-family:ui-monospace,Menlo,monospace;background:#120b08;border-radius:10px;padding:12px;overflow-x:auto;white-space:pre-wrap;font-size:.88rem}
+footer{color:var(--muted);font-size:.85rem;margin-top:28px;border-top:1px solid var(--line);padding-top:14px}
+.note{color:var(--accent2)}
+</style>
+</head>
+<body>
+<div class="wrap">
+<span class="badge">教學模型 · Morton–Taylor–Turner 捲吸羽流</span>
+<h1>🌋 火山羽流上升模型</h1>
+<p class="sub">Volcanic Plume Rise — 以 Morton–Taylor–Turner（MTT）捲吸理論的常微分方程，積分火山噴煙柱在分層大氣中的上升：體積、動量與浮力通量隨高度演化，直到中性浮力層形成傘狀雲（umbrella），再沖過頭（overshoot）至柱頂。所有高度皆為<b>示意／近似</b>，不是噴發預報。</p>
+
+<div id="presets" aria-label="預設情境">
+<button data-preset="stromboli">斯通波利式小噴發</button>
+<button data-preset="subplinian" class="on">副普里尼式</button>
+<button data-preset="plinian">普里尼式（維蘇威 79 年量級）</button>
+<button data-preset="ultra">超普里尼式</button>
+<button data-preset="neutral">中性大氣 N=0 對照</button>
+</div>
+
+<div class="grid">
+<section class="card" aria-label="控制">
+<h2>噴發與大氣參數</h2>
+<label>質量噴發率 log₁₀Ṁ (kg/s) <output id="o-logMer"></output></label>
+<input type="range" id="logMer" min="3" max="9" step="0.1" value="7">
+<label>大氣分層 Brunt–Väisälä N (1/s) <output id="o-N"></output></label>
+<input type="range" id="N" min="0" max="0.02" step="0.001" value="0.01">
+<label>捲吸係數 α <output id="o-alpha"></output></label>
+<input type="range" id="alpha" min="0.03" max="0.25" step="0.01" value="0.1">
+<label>火山口半徑 b₀ (m) <output id="o-b0"></output></label>
+<input type="range" id="b0" min="10" max="300" step="5" value="50">
+<label>出口速度 w₀ (m/s) <output id="o-w0"></output></label>
+<input type="range" id="w0" min="10" max="400" step="5" value="100">
+<label>高空風速 U (m/s，傘雲漂移示意) <output id="o-wind"></output></label>
+<input type="range" id="wind" min="0" max="40" step="1" value="10">
+<label>傘雲厚度 hᵤ (m) <output id="o-hUmb"></output></label>
+<input type="range" id="hUmb" min="200" max="3000" step="100" value="1000">
+<p class="note" id="insight"></p>
+</section>
+<section class="card">
+<h2>噴煙柱剖面（半徑隨高度，示意）</h2>
+<canvas id="cv-plume" width="680" height="520"></canvas>
+</section>
+</div>
+
+<div class="kpis" id="kpis"></div>
+
+<div class="grid">
+<section class="card">
+<h2>速度 w(z) 與浮力 g′(z)</h2>
+<canvas id="cv-profiles" width="680" height="340"></canvas>
+</section>
+<section class="card">
+<h2>標度律檢驗（同一組 ODE 掃描）</h2>
+<table><thead><tr><th>浮力通量倍率</th><th>中性浮力高度 (km)</th><th>柱頂 (km)</th><th>高度比</th></tr></thead>
+<tbody id="scale-body"></tbody></table>
+<p>分層大氣中，Morton 標度律給出柱高 H ∝ F₀<sup>1/4</sup> N<sup>−3/4</sup>：浮力通量變 16 倍，高度約變 2 倍（16<sup>1/4</sup>）。這正是經驗式 H ∝ Ṁ<sup>≈1/4</sup>（Mastin 等）的理論來源。注意：<b>完全中性大氣（N=0）沒有有限柱頂</b>——浮力通量守恆、羽流無限上升，¼ 次方律是分層（N&gt;0）的結果；本站「中性」預設即展示此對照，積分在計算域頂截斷。</p>
+</section>
+</div>
+
+<section class="card" style="margin-top:16px">
+<h2>方程式（top-hat、Boussinesq 近似）</h2>
+<div class="eq">V = b²w（體積通量/π）   M = b²w²（動量通量/π）   F = b²wg′（浮力通量/π）
+dV/dz = 2α√M          捲吸：周圍空氣被捲入，柱體變寬
+dM/dz = F·V/M         浮力加速（g′&gt;0）或減速（g′&lt;0，沖過頭區）
+dF/dz = −N²V          分層大氣：上升的空氣變得比環境重
+浮力通量源：F₀ = g·Q̇熱/(ρₐcₚTₐ)，Q̇熱 ≈ Ṁ·cₚ,岩漿·ΔT（教學模型近似）
+中性浮力高度 zₙ：F=0 處 → 傘狀雲在此側向擴散；柱頂 zₘₐₓ：w→0 處
+傘雲半徑（體積守恆示意）：R(t) = √(V̇ₙ·t/(πhᵤ))，V̇ₙ = πV(zₙ)</div>
+<p>模型忽略：水汽凝結潛熱、火山灰沉降與粒子耦合、風切變造成的柱體彎折（bent-over）、大氣密度隨高度下降（非 Boussinesq 效應使真實巨型柱更高）。α 取常數亦為近似。數值法：RK4，dz = 5 m。</p>
+</section>
+
+<footer>免責聲明：本頁為非營利教育用途的教學模型，數值為近似／示意，不構成火山噴發預測、災害評估或航空安全建議。真實噴發請以官方火山監測與 VAAC 火山灰諮詢為準。</footer>
+</div>
+
+<script>
+'use strict';
+var G=9.81;
+var DEFAULTS={logMer:7,N:0.01,alpha:0.1,b0:50,w0:100,wind:10,hUmb:1000};
+var state={params:Object.assign({},DEFAULTS),preset:'subplinian',result:null};
+function buoyancyFlux(p){ // F0 (m^4/s^3), teaching-model conversion from MER
+  var mer=Math.pow(10,p.logMer);
+  var qHeat=mer*1000*1000;              // cp,magma~1000 J/kg/K, dT~1000 K
+  return G*qHeat/(1.0*1005*300);        // rho_a cp T_a reference
+}
+function derivs(y,p){var V=y[0],M=y[1],F=y[2];
+  return [2*p.alpha*Math.sqrt(Math.max(M,0)), F*V/Math.max(M,1e-9), -p.N*p.N*V];}
+function integrate(p,opts){
+  opts=opts||{};var dz=opts.dz||5,zMax=opts.zMax||60000;
+  var F0=(opts.F0!=null)?opts.F0:buoyancyFlux(p);
+  var y=[p.b0*p.b0*p.w0,p.b0*p.b0*p.w0*p.w0,F0],z=0;
+  var prof=[],zNeutral=null,vNeutral=null,hitTop=false;
+  function snap(){var V=y[0],M=y[1],F=y[2],w=M/V,b=V/Math.sqrt(Math.max(M,1e-12));
+    prof.push({z:z,b:b,w:w,g:F/V,V:V,M:M,F:F});}
+  snap();
+  while(z<zMax){
+    var k1=derivs(y,p),
+        k2=derivs(y.map(function(v,i){return v+dz/2*k1[i];}),p),
+        k3=derivs(y.map(function(v,i){return v+dz/2*k2[i];}),p),
+        k4=derivs(y.map(function(v,i){return v+dz*k3[i];}),p);
+    var prevF=y[2],prevV=y[0];
+    y=y.map(function(v,i){return v+dz/6*(k1[i]+2*k2[i]+2*k3[i]+k4[i]);});
+    z+=dz;
+    if(zNeutral===null&&prevF>0&&y[2]<=0){ // linear interpolation of F=0 crossing
+      var frac=prevF/(prevF-y[2]);zNeutral=z-dz+frac*dz;vNeutral=prevV+frac*(y[0]-prevV);}
+    if(Math.round(z/dz)%10===0)snap();
+    if(y[1]<=0){break;}
+    if(z>=zMax){hitTop=true;}
+  }
+  snap();
+  var zTop=hitTop?null:z;
+  return {F0:F0,profile:prof,zNeutral:zNeutral,zTop:zTop,hitTop:hitTop,
+          vNeutral:vNeutral,params:Object.assign({},p)};
+}
+function scalingHeight(F0,N,alpha){ // Morton scaling z ~ C(alpha) F^1/4 N^-3/4; C from ODE fits
+  if(N<=0)return Infinity;
+  var C=3.9*Math.pow(0.1/(alpha||0.1),0.5); // calibrated approx, labelled as such
+  return C*Math.pow(F0,0.25)*Math.pow(N,-0.75);
+}
+function umbrellaRadius(vNeutral,tSec,hUmb){ // volume-conservation spreading (示意)
+  if(vNeutral==null||tSec<=0)return 0;
+  var vol=Math.PI*vNeutral*tSec;
+  return Math.sqrt(vol/(Math.PI*hUmb));
+}
+function mastinHeightKm(mer){ // Mastin et al. empirical H=2.00*Vdot^0.241, Vdot DRE m3/s
+  return 2.00*Math.pow(mer/2500,0.241);
+}
+function refresh(){
+  var p=state.params,r=integrate(p);state.result=r;
+  ['logMer','N','alpha','b0','w0','wind','hUmb'].forEach(function(k){
+    var el=document.getElementById(k),o=document.getElementById('o-'+k);
+    if(el)el.value=p[k];
+    if(o)o.textContent=(k==='logMer')?('10^'+(+p[k]).toFixed(1)+' kg/s'):(+p[k]).toPrecision(3).replace(/\.?0+$/,'');
+  });
+  var km=function(v){return v==null?'—（域頂截斷）':(v/1000).toFixed(1)+' km';};
+  var r1=umbrellaRadius(r.vNeutral,3600,p.hUmb),r6=umbrellaRadius(r.vNeutral,21600,p.hUmb);
+  var kpis=[
+    [km(r.zNeutral),'中性浮力高度 zₙ（傘雲層）'],
+    [km(r.zTop),'柱頂 zₘₐₓ（沖過頭頂）'],
+    [r.F0.toExponential(2),'浮力通量 F₀ (m⁴/s³)'],
+    [mastinHeightKm(Math.pow(10,p.logMer)).toFixed(1)+' km','Mastin 經驗式柱高（對照）'],
+    [(r1/1000).toFixed(0)+' / '+(r6/1000).toFixed(0)+' km','傘雲半徑 1h / 6h（示意）'],
+    [(p.wind*3.6).toFixed(0)+' km/h','高空風（傘雲漂移示意）']
+  ];
+  document.getElementById('kpis').innerHTML=kpis.map(function(k){
+    return '<div class="kpi"><b>'+k[0]+'</b><span>'+k[1]+'</span></div>';}).join('');
+  document.getElementById('insight').textContent=
+    p.N===0?'N=0：浮力通量守恆，羽流在模型中無限上升（截斷於 60 km 計算域）——有限柱高來自分層。':
+    '傘雲在 zₙ 側向擴散，沖過頭區（zₙ→zₘₐₓ）浮力為負、柱體減速並部分塌落回傘雲層。';
+  // scaling table: F multipliers at current N (or 0.01 if neutral)
+  var pS=Object.assign({},p);if(pS.N<=0)pS.N=0.01;
+  var base=integrate(pS,{F0:r.F0}),rows='';
+  [1,4,16,64].forEach(function(m){
+    var rr=integrate(pS,{F0:r.F0*m});
+    var ratio=(rr.zNeutral&&base.zNeutral)?(rr.zNeutral/base.zNeutral).toFixed(2):'—';
+    rows+='<tr><td>×'+m+'</td><td>'+(rr.zNeutral?(rr.zNeutral/1000).toFixed(1):'—')+
+      '</td><td>'+(rr.zTop?(rr.zTop/1000).toFixed(1):'—')+'</td><td>'+ratio+
+      '（理論 '+Math.pow(m,0.25).toFixed(2)+'）</td></tr>';
+  });
+  document.getElementById('scale-body').innerHTML=rows;
+  drawPlume(r);drawProfiles(r);
+}
+function ctxOf(id){try{var c=document.getElementById(id);if(!c||!c.getContext)return null;
+  var x=c.getContext('2d');return (x&&typeof x.fillRect==='function')?x:null;}catch(e){return null;}}
+function drawPlume(r){
+  var x=ctxOf('cv-plume');if(!x)return;var W=680,H=520,p=state.params;
+  x.clearRect(0,0,W,H);
+  var zTopDraw=Math.max(12000,(r.zTop||r.profile[r.profile.length-1].z)*1.15);
+  var bMax=0;r.profile.forEach(function(s){if(s.z<zTopDraw)bMax=Math.max(bMax,s.b);});
+  var xScale=(W/2-70)/Math.max(bMax,1),yScale=(H-70)/zTopDraw,cx=W/2-40,base=H-40;
+  // umbrella
+  if(r.zNeutral){var yu=base-r.zNeutral*yScale,ru=Math.min(W/2-30,umbrellaRadius(r.vNeutral,3600,p.hUmb)*xScale*0.35+60);
+    x.fillStyle='rgba(255,150,80,.35)';x.beginPath();x.ellipse(cx+p.wind*4,yu,ru,16,0,0,7);x.fill();
+    x.fillStyle='#ffc46b';x.fillText('傘狀雲 zₙ',cx+ru+8,yu);}
+  // column outline (wind drift示意: centreline shifts with height)
+  x.fillStyle='rgba(200,180,170,.55)';x.beginPath();
+  var pts=r.profile.filter(function(s){return s.z<=zTopDraw;});
+  pts.forEach(function(s,i){var px=cx+p.wind*4*(s.z/zTopDraw)-s.b*xScale,py=base-s.z*yScale;
+    i?x.lineTo(px,py):x.moveTo(px,py);});
+  for(var i=pts.length-1;i>=0;i--){var s=pts[i];
+    x.lineTo(cx+p.wind*4*(s.z/zTopDraw)+s.b*xScale,base-s.z*yScale);}
+  x.closePath();x.fill();
+  // volcano
+  x.fillStyle='#5a3a26';x.beginPath();x.moveTo(cx-130,base);x.lineTo(cx-18,base-46);
+  x.lineTo(cx+18,base-46);x.lineTo(cx+130,base);x.closePath();x.fill();
+  x.fillStyle='#ff7a33';x.beginPath();x.ellipse(cx,base-46,18,5,0,0,7);x.fill();
+  x.fillStyle='#c9a98f';x.font='13px sans-serif';
+  for(var kmI=0;kmI*1000<=zTopDraw;kmI+=5){var yy=base-kmI*1000*yScale;
+    x.fillText(kmI+' km',12,yy+4);x.strokeStyle='rgba(255,255,255,.08)';
+    x.beginPath();x.moveTo(60,yy);x.lineTo(W-10,yy);x.stroke();}
+  if(r.zTop)x.fillText('柱頂 '+(r.zTop/1000).toFixed(1)+' km',cx+70,base-r.zTop*yScale);
+}
+function drawProfiles(r){
+  var x=ctxOf('cv-profiles');if(!x)return;var W=680,H=340;
+  x.clearRect(0,0,W,H);
+  var zMax=Math.max(10000,r.profile[r.profile.length-1].z);
+  var wMax=1,gMax=0.01;r.profile.forEach(function(s){wMax=Math.max(wMax,s.w);gMax=Math.max(gMax,Math.abs(s.g));});
+  function plot(get,max,color){x.strokeStyle=color;x.lineWidth=2;x.beginPath();
+    r.profile.forEach(function(s,i){var px=50+(get(s)/max)*(W/2-70),py=H-30-(s.z/zMax)*(H-60);
+      i?x.lineTo(px,py):x.moveTo(px,py);});x.stroke();}
+  // w on left half (positive), g' centred on right half
+  plot(function(s){return s.w;},wMax,'#ffc46b');
+  x.strokeStyle='#ff7a33';x.lineWidth=2;x.beginPath();
+  r.profile.forEach(function(s,i){var px=W/2+40+(s.g/gMax)*(W/2-90),py=H-30-(s.z/zMax)*(H-60);
+    i?x.lineTo(px,py):x.moveTo(px,py);});x.stroke();
+  x.strokeStyle='rgba(255,255,255,.25)';x.beginPath();
+  x.moveTo(W/2+40,20);x.lineTo(W/2+40,H-30);x.stroke();
+  x.fillStyle='#f5e9df';x.font='13px sans-serif';
+  x.fillText('w(z) 速度 (m/s)，峰值 '+wMax.toFixed(0),50,20);
+  x.fillText("g′(z) 浮力（右正左負）",W/2+40,20);
+  if(r.zNeutral){var yy=H-30-(r.zNeutral/zMax)*(H-60);
+    x.strokeStyle='rgba(143,209,138,.6)';x.beginPath();x.moveTo(40,yy);x.lineTo(W-10,yy);x.stroke();
+    x.fillStyle='#8fd18a';x.fillText('zₙ',W-34,yy-4);}
+}
+var PRESETS={
+  stromboli:{logMer:4,N:0.01,alpha:0.1,b0:20,w0:60,wind:8,hUmb:500},
+  subplinian:Object.assign({},DEFAULTS),
+  plinian:{logMer:8,N:0.012,alpha:0.1,b0:100,w0:200,wind:15,hUmb:1500},
+  ultra:{logMer:9,N:0.012,alpha:0.1,b0:200,w0:300,wind:20,hUmb:2500},
+  neutral:Object.assign({},DEFAULTS,{N:0})
+};
+function setParam(k,v){state.params[k]=+v;refresh();}
+document.querySelectorAll('#presets button').forEach(function(btn){
+  btn.addEventListener('click',function(){
+    state.preset=btn.getAttribute('data-preset');
+    state.params=Object.assign({},PRESETS[state.preset]);
+    document.querySelectorAll('#presets button').forEach(function(b){b.classList.toggle('on',b===btn);});
+    refresh();
+  });
+});
+['logMer','N','alpha','b0','w0','wind','hUmb'].forEach(function(k){
+  var el=document.getElementById(k);
+  if(el)el.addEventListener('input',function(){state.preset='custom';setParam(k,el.value);});
+});
+refresh();
+window.__app={state:state,DEFAULTS:DEFAULTS,PRESETS:PRESETS,buoyancyFlux:buoyancyFlux,
+  integrate:integrate,scalingHeight:scalingHeight,umbrellaRadius:umbrellaRadius,
+  mastinHeightKm:mastinHeightKm,setParam:setParam,refresh:refresh};
+</script>
+</body>
+</html>
